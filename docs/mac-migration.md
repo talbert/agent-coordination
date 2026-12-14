@@ -1,68 +1,92 @@
-# Installation and migration between Macs
+# Installation and recovery on a new Mac
 
-**Proposed procedure.** Only the Git commands below are standard commands. The installer and `agent-coord` commands describe the intended interface and have not been built or tested. Before using a future release, verify its documented prerequisites, supported backup versions and bundled commands.
+## 1. Install the program
 
-## Choose a path
-
-| Situation | Starting point |
-| --- | --- |
-| First installation | Install on the destination, register each project and verify the service. Skip restore. |
-| Old Mac available | Pause the old service, make a final export and verify it before transferring ownership. |
-| Old Mac unavailable | Use the latest verified off-device backup. Review any work since its timestamp before resuming. |
-| No usable backup or recovery key | Recover project files and reviewed Markdown history from Git. Reconcile open work manually. Do not manufacture task ownership or treat missing records as completed tasks. |
-
-## 1. Prepare the source Mac
-
-For a planned move, record the service revision, schema version, project IDs, last event sequence per project, open task counts by state and outstanding external actions. Pause dispatch and let active tasks finish or checkpoint. Keep the old service paused through cutover.
-
-```sh
-# Proposed commands on the old Mac
-agent-coord status
-agent-coord export
-```
-
-The export should snapshot each database consistently, include the registry and a versioned manifest, then encrypt and authenticate the bundle. Include pending notifications and the last exported Markdown sequence. Exclude credentials, session tokens and machine-specific launch settings. Avoid copying a live SQLite database file in isolation because committed changes may still be in its write-ahead log.
-
-Store the encrypted bundle off the machine and keep the recovery key separately. Test decryption and database integrity on a disposable copy. Move project repositories and any uncommitted work separately. Record the backup timestamp and a checksum for transfer verification.
-
-## 2. Install on the destination
-
-Use a clean directory. Substitute the actual repository URL if the project moved. For a migration, select a release compatible with the backup before running its installer.
+Use Python 3.10 or newer. Install GnuPG with a `gpg` executable on both Macs
+for encrypted backups. Run the tests and check that the encrypted move test
+ran. It skips when GnuPG is unavailable.
 
 ```sh
 git clone https://github.com/talbert/agent-coordination.git
 cd agent-coordination
-# Proposed installer, unavailable in the design draft
+python3 -m unittest -v
 ./install.sh
+coord="$HOME/.local/bin/agent-coord"
+"$coord" --help
 ```
 
-The installer should detect installed clients, register the per-user background service, configure local MCP adapters and offer to enable notifications. It should preserve unrelated settings, show any permission requests, and make repeat runs safe. A migration starts with dispatch paused. A fresh installation can register new projects with the proposed `agent-coord project add <project-id>` command.
+The installer builds a self-contained Python zip application using the
+current interpreter. Run the installer again on each destination Mac.
+It leaves existing applications, startup settings and shell profiles alone.
+It refuses to overwrite a different executable. Pass a new absolute directory
+to `./install.sh` to stage a different version. Keep the prior version and a
+backup until you verify the upgrade.
 
-## 3. Restore and reconnect
+For a fresh project use `"$coord" sample init` and issue client credentials
+as in the [quick start](../README.md). For a restore, leave the destination
+project absent. Repeat the steps below for each stable project ID.
+
+## 2. Prepare a snapshot
+
+For a planned move, stop the watcher and client processes and pause new
+submissions. Record the program commit, project IDs, current task counts,
+last exported event and any external actions awaiting confirmation.
+Choose an unused backup filename in a private directory outside Git.
 
 ```sh
-# Proposed commands on the new Mac
-agent-coord restore
-agent-coord doctor
-agent-coord status
+coord="$HOME/.local/bin/agent-coord"
+"$coord" sample audit
+"$coord" sample doctor
+"$coord" sample export "$HOME/sample-backup.gpg"
 ```
 
-Restore should prompt for the bundle and recovery material without exposing secrets in shell history. Authenticate the backup, check version compatibility and restore into a temporary location. Reject a damaged or unsupported bundle before changing active state. If a destination database already exists, preserve a verified copy and require an explicit conflict decision.
+Supply a strong, unique passphrase at the terminal prompt. Keep it in a
+separate recovery store. Export uses the SQLite backup API and GnuPG symmetric
+encryption. It includes one project's task records, actors, roles, events,
+checkpoints and delivery state. The snapshot strips live claim tokens and
+client credential hashes. Plaintext staging files exist briefly in the private
+project directory. Copy the encrypted backup off the machine and test restore
+before relying on it. Back up working files, source repositories and evidence
+separately. A clone alone cannot recover pending tasks.
 
-Map stable project IDs to the new checkout paths. Reauthorize clients and issue fresh session identities. Invalidate old claims. Requeue safe read-only work from its checkpoint. Flag any task that may already have changed an external system for reconciliation before retrying. If the old Mac was lost, revoke its access where possible and ensure it cannot resume dispatch on reconnect.
+If the old Mac is lost, start from the latest tested backup. Reconcile work
+after its timestamp and prevent the old machine from resuming dispatch.
+Without the backup or its passphrase, reconstruct open work manually from
+reviewed records. The Markdown audit omits private task details.
 
-## 4. Verify before switching over
+## 3. Restore and verify before starting delivery
 
-- Compare project IDs, event sequences and task counts with the export manifest. Explain any state changes caused by expired claims.
-- Run integrity checks on each restored database. Regenerate the Markdown log and compare its final event with the database.
-- Confirm each authorized client can see its own inbox and cannot access another project. Test a harmless request through acknowledgment, completion and closure.
-- Restart the service and verify that the completed request stays closed. Test a missed notification and confirm that the recipient or operator receives the retry.
-- Enable normal dispatch on the new Mac only after the preceding checks pass and the old dispatcher is inactive.
+Restore only a trusted snapshot you created. Copy it to the new Mac first.
+Use the same project ID and an empty destination. A temporary home directory
+also works for a recovery drill.
 
-## If verification fails
+```sh
+coord="$HOME/.local/bin/agent-coord"
+"$coord" sample restore "$HOME/sample-backup.gpg"
+"$coord" sample doctor
+"$coord" sample audit
+```
 
-Keep the destination paused and preserve its diagnostics. If it has processed no real work, return ownership to the intact source after disabling the destination. Otherwise reconcile the new events and any external effects before choosing one authoritative copy. Never let two Macs dispatch the same queue independently.
+Restore checks SQLite integrity, foreign keys, schema and project ID. It
+generates fresh key files for the same roles, invalidates prior leases and
+requeues unfinished read-only claims with their checkpoints. Reported or
+blocked tasks remain available for review. Closed tasks stay closed. Pending
+notifications restart for open tasks. No background service starts on restore.
 
-## Prepare for an unexpected loss
+Compare counts and event history with the source. Expect additional recovery
+events. Review any work that could have had external effects before allowing
+a repeat. Remap evidence paths and client registrations on the destination.
+Reauthorize each app separately. Neither this program nor Git carries account
+sessions between Macs.
 
-Schedule encrypted off-device backups whenever the service is in use. Retain multiple versions and periodically restore one into a temporary profile. Document the most recent successful restore test and the time range of work that a lost machine could leave unrecoverable.
+Run a harmless review, verify it from a second client and test a restart.
+Start the watcher on only one machine with `"$coord" sample watch`.
+If any check fails, keep delivery paused. Preserve diagnostics and retry
+in a fresh location. Never delete a working database to make room for a test.
+
+## Remaining manual work
+
+The current version uses per-project snapshots. Register MCP clients manually,
+start a watcher per project and schedule your own off-device backups. Automatic
+app discovery, login startup, multi-project backup manifests and automatic
+cutover between machines are future work.

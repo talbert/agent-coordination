@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Operator commands and a role-bound client."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import time
+from coord import backup, store, tools
+
+
+def notify(project, task, alert):
+    message = f"{project} / {task}"
+    title = "Review needs attention" if alert else "Review update"
+    # IDs are generated or validated. No task text is interpreted as AppleScript.
+    try:
+        subprocess.run(["/usr/bin/osascript", "-e",
+                        f'display notification "{message}" with title "{title}"'],
+                       timeout=3, check=True, capture_output=True)
+    except subprocess.SubprocessError as exc:
+        raise OSError("notification failed") from exc
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--home", type=Path, default=Path.home() / ".agent-coord")
+    parser.add_argument("project", type=store.name)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for op in ("init", "audit", "doctor"):
+        commands.add_parser(op)
+    for op in ("export", "restore"):
+        commands.add_parser(op).add_argument("archive", type=Path)
+    client = commands.add_parser("issue")
+    client.add_argument("actor")
+    client.add_argument("role", choices=store.ROLES)
+    for op in ("call", "mcp"):
+        sub = commands.add_parser(op)
+        sub.add_argument("credential", type=Path)
+        if op == "call":
+            sub.add_argument("operation", choices=tools.OPS)
+    watch = commands.add_parser("watch")
+    watch.add_argument("--once", action="store_true")
+    watch.add_argument("--stdout", action="store_true", help="print IDs instead of macOS notifications")
+    args = parser.parse_args()
+    folder = args.home.expanduser().resolve() / args.project
+    cmd = args.command
+    if cmd == "init":
+        store.initialize(folder)
+        print(folder)
+    elif cmd == "export":
+        backup.export(folder, args.archive, backup.passphrase(confirm=True))
+        print("Encrypted project snapshot saved.")
+    elif cmd == "restore":
+        backup.restore(folder, args.archive, backup.passphrase())
+        print("Restored with fresh credentials. Review before starting a watcher.")
+    elif cmd == "issue":
+        print(store.issue(folder, args.actor, args.role))
+    elif cmd == "doctor":
+        with store.transaction(folder) as db:
+            print(json.dumps(dict(integrity=db.execute("PRAGMA integrity_check").fetchone()[0],
+                                  tasks=dict(db.execute("SELECT state,count(*) FROM tasks GROUP BY state")),
+                                  outstanding=db.execute("SELECT count(*) FROM notices").fetchone()[0],
+                                  exported=db.execute("SELECT exported FROM project").fetchone()[0])))
+    elif cmd == "audit":
+        print(store.audit(folder))
+    elif cmd == "watch":
+        def console(project, task, alert):
+            print(json.dumps(dict(project=project, task=task, alert=alert)), flush=True)
+        while True:
+            sent = store.tick(folder, console if args.stdout else notify)
+            with store.transaction(folder) as db:
+                dirty = db.execute("SELECT exported < (SELECT COALESCE(MAX(seq),0) FROM events) FROM project").fetchone()[0]
+            if dirty or not (folder / "COORDINATION.md").exists():
+                store.audit(folder)
+            if args.once:
+                return
+            if not sent:
+                time.sleep(2)
+    else:
+        key = args.credential.read_text().strip()
+        if cmd == "mcp":
+            tools.serve(folder, key)
+        else:
+            raw = sys.stdin.read() if not sys.stdin.isatty() else input("Arguments as JSON > ")
+            print(json.dumps(store.call(folder, key, args.operation, json.loads(raw or "{}"))))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, sqlite3.Error, subprocess.TimeoutExpired) as error:
+        sys.exit(str(error))
+    except KeyboardInterrupt:
+        sys.exit(130)

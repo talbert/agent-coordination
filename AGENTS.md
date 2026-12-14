@@ -9,11 +9,11 @@ This project should be understandable without access to earlier chats. Start wit
 3. Identify the project by its stable ID. Discover the current home directory, project roots and installed clients on this machine. Never assume the original username, filesystem path, model name or session ID.
 4. For a migration, establish which Mac currently owns dispatch, the last verified backup and the recovery key’s availability before activating a replacement.
 
-## First implementation milestone
+## Continue from the prototype
 
-Build a local, read-only review workflow using two test clients and a temporary project. Implement durable submission, atomic claim, checkpoint, result and closure. Prove that two competing clients cannot both claim a task. Kill the worker between saving a task and notifying its recipient, restart it and verify delivery without creating a second task.
+Run `python3 -m unittest -v` and inspect skips. Read `agent-coord`, `coord/store.py`, `coord/tools.py` and `coord/backup.py`. The first read-only review pilot, per-project migration drill, CLI installer and stdio protocol tests exist. Keep the exact revision and a relative evidence path with each report. Use a new linked task to correct a closed review.
 
-Then add the MCP interface, notification adapters, Markdown export, installer and encrypted backup/restore. Test every supported client in active, idle and closed states. Record which combinations can wake automatically and which need a human notification. A working MCP connection alone is insufficient evidence of automatic wake-up.
+Next validate real MCP client registrations and notification delivery on a disposable project. Test each supported client in active, idle and closed states. Record which combinations wake automatically and which need a human notification. A successful stdio handshake proves only protocol access. Keep automatic registration opt-in and reversible. Test the second pilot against a disposable source manifest before using real research data.
 
 ## Operating boundaries
 
