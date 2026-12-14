@@ -359,3 +359,21 @@ os.kill(os.getpid(),signal.SIGKILL)
         self.assertFalse(result["isError"])
         self.assertEqual(json.loads(result["content"][0]["text"]),
                          [dict(id=self.task, state="queued")])
+
+    def test_wait_can_read_while_another_writer_has_reserved_the_database(self):
+        # A second BEGIN IMMEDIATE would block here. A snapshot reader can
+        # still see the last committed queue while a writer prepares a change.
+        with store.transaction(self.folder) as db:
+            db.execute("UPDATE tasks SET state='closed' WHERE id=?", (self.task,))
+            self.assertEqual(self.call("bob", "wait", seconds=0),
+                             [dict(id=self.task, state="queued")])
+            db.rollback()
+
+    def test_wait_expiry_updates_log_and_fences_old_owner(self):
+        first = self.call("bob", "claim", id=self.task)
+        self.now += store.LEASE
+        self.assertEqual(self.call("carol", "wait", seconds=0),
+                         [dict(id=self.task, state="queued")])
+        self.assertIn("expired", (self.folder/"COORDINATION.md").read_text())
+        with self.assertRaises(store.Error):
+            self.call("bob", "renew", id=self.task, token=first["token"])

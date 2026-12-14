@@ -40,9 +40,12 @@ queue wait "$state/sample/partner.key" --seconds 300
 
 The reviewer receives queued IDs. The requester receives only their own
 returned reports and blockers. The empty array means the time limit expired.
+A result stays actionable until the requester closes it. A second wait
+returns it immediately. Review the decision before waiting again.
 The CLI accepts 0 to 3600 seconds. The MCP tool accepts 0 to 25 seconds and
-defaults to 20. One waiting process checks once per second, releasing the
-database lock between checks. If a client has no runner checking the queue,
+defaults to 20. Each waiting process checks once per second with a read-only connection.
+It opens a write transaction only if it has to recover an expired claim.
+It releases the database lock between checks. If a client has no runner checking the queue,
 work remains saved until it reconnects. An agent that is asleep between
 checks can resume when its wait call returns. This cannot launch a closed
 application or start a model turn in an idle chat.

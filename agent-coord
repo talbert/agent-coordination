@@ -70,7 +70,7 @@ def main():
         print(store.issue(folder, args.actor, args.role))
     elif cmd == "profile":
         servers = {}
-        with store.transaction(folder) as db:
+        with store.transaction(folder, write=False) as db:
             for actor in args.actors:
                 path = folder / (actor + ".key")
                 actual, role = store.authenticate(db, path.read_text().strip())
@@ -110,7 +110,7 @@ def main():
             print(json.dumps(dict(project=project, task=task, alert=alert)), flush=True)
         while True:
             sent = store.tick(folder, console if args.stdout else notify)
-            with store.transaction(folder) as db:
+            with store.transaction(folder, write=False) as db:
                 dirty = db.execute("SELECT exported < (SELECT COALESCE(MAX(seq),0) FROM events) FROM project").fetchone()[0]
             if dirty or not (folder / "COORDINATION.md").exists():
                 store.audit(folder)

@@ -57,18 +57,19 @@ def utc(stamp):
 
 
 @contextmanager
-def transaction(folder):
-    db = sqlite3.connect((folder / "queue.sqlite").as_uri() + "?mode=rw",
+def transaction(folder, *, write=True):
+    mode = "rw" if write else "ro"
+    db = sqlite3.connect((folder / "queue.sqlite").as_uri() + "?mode=" + mode,
                          uri=True, timeout=10, isolation_level=None)
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA foreign_keys=ON")
-        db.execute("BEGIN IMMEDIATE")
+        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         version = db.execute("PRAGMA user_version").fetchone()[0]
         require(version in (1, 2), "unsupported schema")
         require(db.execute("SELECT id FROM project").fetchone()[0] == folder.name,
                 "wrong project database")
-        if version == 1:
+        if version == 1 and write:
             db.execute("ALTER TABLE tasks ADD COLUMN expected_evidence TEXT")
             db.execute("PRAGMA user_version=2")
         yield db
@@ -145,23 +146,36 @@ def view(row):
     return {k: row[k] for k in row.keys() if k not in ("lease", "request_key")}
 
 
+def ready_ids(db, actor, role):
+    if role == "reviewer":
+        rows = db.execute("SELECT id,state FROM tasks WHERE state='queued' ORDER BY rowid LIMIT 100")
+    else:
+        rows = db.execute("SELECT id,state FROM tasks WHERE requester=? "
+                          "AND state IN ('reported','blocked') ORDER BY rowid LIMIT 100", (actor,))
+    return [dict(row) for row in rows]
+
+
 def wait_for_work(folder, key, timeout, clock=time.time):
-    """Return actionable IDs only. Never hold a database lock while asleep."""
+    """Return actionable IDs. Idle waiters never request a write lock."""
     require(type(timeout) is int and 0 <= timeout <= 3600, "invalid timeout")
     deadline = time.monotonic() + timeout
     while True:
-        with transaction(folder) as db:
+        with transaction(folder, write=False) as db:
             actor, role = authenticate(db, key)
-            expire(db, int(clock()))
-            changed = db.total_changes > 0
-            if role == "reviewer":
-                rows = db.execute("SELECT id,state FROM tasks WHERE state='queued' ORDER BY rowid LIMIT 100")
-            else:
-                rows = db.execute("SELECT id,state FROM tasks WHERE requester=? "
-                                  "AND state IN ('reported','blocked') ORDER BY rowid LIMIT 100", (actor,))
-            ready = [dict(row) for row in rows]
-        if changed:
-            refresh_audit(folder)
+            due = db.execute("SELECT 1 FROM tasks WHERE state='claimed' AND expires<=? LIMIT 1",
+                             (int(clock()),)).fetchone()
+            if not due:
+                ready = ready_ids(db, actor, role)
+        if due:
+            # Start a separate transaction and recheck. Another worker might
+            # have dealt with the expired claim while the read lock was released.
+            with transaction(folder) as db:
+                actor, role = authenticate(db, key)
+                expire(db, int(clock()))
+                changed = db.total_changes > 0
+                ready = ready_ids(db, actor, role)
+            if changed:
+                refresh_audit(folder)
         left = deadline - time.monotonic()
         if ready or left <= 0:
             return ready
