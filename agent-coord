@@ -17,8 +17,9 @@ def notify(project, task, alert):
     title = "Review needs attention" if alert else "Review update"
     # IDs are generated or validated. No task text is interpreted as AppleScript.
     try:
-        subprocess.run(["/usr/bin/osascript", "-e",
-                        f'display notification "{message}" with title "{title}"'],
+        subprocess.run(["/usr/bin/osascript", "-e", "on run argv",
+                        "-e", "display notification (item 1 of argv) with title (item 2 of argv)",
+                        "-e", "end run", message, title],
                        timeout=3, check=True, capture_output=True)
     except (OSError, subprocess.SubprocessError) as exc:
         logging.warning("Could not send a macOS notification (%s). The notice remains pending. "

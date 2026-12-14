@@ -26,7 +26,7 @@ FIELDS = {
     "parent": {"pattern": "^[a-f0-9]{24}$"},
     "key": {"pattern": "^[a-zA-Z0-9_-]{1,96}$"},
     "token": {"pattern": "^[a-f0-9]{64}$"},
-    "evidence": {"pattern": "^[A-Za-z0-9][-A-Za-z0-9./]{0,199}$",
+    "evidence": {"pattern": "^[A-Za-z0-9][-A-Za-z0-9_./]{0,199}$",
                  "description": "Public-safe relative path only. Never include confidential names."},
     "state": {"enum": ["reported", "blocked"]},
     "decision": {"enum": ["accepted", "changes-requested", "dismissed"]},

@@ -292,7 +292,7 @@ os.kill(os.getpid(),signal.SIGKILL)
         self.assertTrue(store.tick(target, lambda *args: self.send.append(args)))
 
     def test_expected_evidence_is_bound_to_request(self):
-        request = dict(REQUEST,key="bound",expected_evidence="review/item.md")
+        request = dict(REQUEST,key="bound",expected_evidence="review/item_result.md")
         tid = self.call("alice", "submit", **request)["id"]
         with self.assertRaises(store.Error):
             self.call("alice", "submit", **dict(request,expected_evidence="other.md"))
@@ -300,7 +300,7 @@ os.kill(os.getpid(),signal.SIGKILL)
         with self.assertRaisesRegex(store.Error, "evidence differs"):
             self.call("bob", "report", id=tid, token=token, **REPORT)
         row = self.call("bob", "report", id=tid, token=token,
-                        **dict(REPORT, evidence="review/item.md"))
+                        **dict(REPORT, evidence="review/item_result.md"))
         self.assertEqual(row["state"], "reported")
 
     def test_wait_is_scoped_and_non_claiming(self):
