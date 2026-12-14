@@ -9,6 +9,8 @@ OPS = {
     "submit": ("Queue a read-only review. Reuse key for identical retries.",
                "key revision prompt", "parent expected_evidence"),
     "inbox": ("List open reviews visible to this client without acknowledging.", "", ""),
+    "wait": ("Wait for queued reviews or returned results. IDs only, no acknowledgment.",
+             "", "seconds"),
     "status": ("Read a review by task ID.", "id", ""),
     "claim": ("Acknowledge and claim for 600 seconds. Keep the token private.", "id", ""),
     "renew": ("Extend a live claim. Save progress for a replacement reviewer.",
@@ -38,6 +40,8 @@ def schema(op):
     description, required, optional = OPS[op]
     fields = {k: dict(type="string", minLength=1, maxLength=8192, **FIELDS.get(k, {}))
               for k in required.split() + optional.split()}
+    if op == "wait":
+        fields["seconds"] = {"type": "integer", "minimum": 0, "maximum": 25, "default": 20}
     return dict(name=op, description=description, inputSchema=dict(
         type="object", required=required.split(), properties=fields, additionalProperties=False))
 
@@ -49,6 +53,9 @@ def validate(op, args):
     check(set(s["required"]) <= args.keys() <= s["properties"].keys(), "missing or extra field")
     for key, val in args.items():
         rule = s["properties"][key]
+        if key == "seconds":
+            check(type(val) is int and 0 <= val <= rule["maximum"], "invalid seconds")
+            continue
         check(isinstance(val, str) and val.strip() and len(val) <= rule["maxLength"],
               "invalid " + key)
         check("pattern" not in rule or re.fullmatch(rule["pattern"], val), "invalid " + key)
@@ -79,7 +86,7 @@ def serve(folder, key):
                     version = p.get("protocolVersion")
                     response["result"] = dict(protocolVersion=version if version in versions else versions[0],
                                               capabilities={"tools": {}},
-                                              serverInfo={"name": "agent-coord", "version": "0.1.0"})
+                                              serverInfo={"name": "agent-coord", "version": "0.2.0"})
                     initialized = True
                 elif method == "ping":
                     response["result"] = {}

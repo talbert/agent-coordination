@@ -13,8 +13,8 @@ from pathlib import Path
 
 LEASE = 600
 REMINDERS = (0, 60, 300, 900, 1200)
-ROLES = {"requester": ("submit", "inbox", "status", "close"),
-         "reviewer": ("inbox", "status", "claim", "renew", "report")}
+ROLES = {"requester": ("submit", "inbox", "wait", "status", "close"),
+         "reviewer": ("inbox", "wait", "status", "claim", "renew", "report")}
 SCHEMA = """
 PRAGMA user_version=2;
 CREATE TABLE project(id TEXT PRIMARY KEY, exported INTEGER DEFAULT 0);
@@ -145,9 +145,42 @@ def view(row):
     return {k: row[k] for k in row.keys() if k not in ("lease", "request_key")}
 
 
+def wait_for_work(folder, key, timeout, clock=time.time):
+    """Return actionable IDs only. Never hold a database lock while asleep."""
+    require(type(timeout) is int and 0 <= timeout <= 3600, "invalid timeout")
+    deadline = time.monotonic() + timeout
+    while True:
+        with transaction(folder) as db:
+            actor, role = authenticate(db, key)
+            expire(db, int(clock()))
+            changed = db.total_changes > 0
+            if role == "reviewer":
+                rows = db.execute("SELECT id,state FROM tasks WHERE state='queued' ORDER BY rowid LIMIT 100")
+            else:
+                rows = db.execute("SELECT id,state FROM tasks WHERE requester=? "
+                                  "AND state IN ('reported','blocked') ORDER BY rowid LIMIT 100", (actor,))
+            ready = [dict(row) for row in rows]
+        if changed:
+            refresh_audit(folder)
+        left = deadline - time.monotonic()
+        if ready or left <= 0:
+            return ready
+        time.sleep(min(left, 1.0))
+
+
+def refresh_audit(folder):
+    try:
+        audit(folder)
+    except (OSError, sqlite3.Error, Error):
+        # Never lose the returned claim token over an export failure.
+        logging.warning("Review saved. Retry the Markdown export with audit.")
+
+
 def call(folder, key, op, args, clock=time.time):
     from .tools import validate
     validate(op, args)
+    if op == "wait":
+        return wait_for_work(folder, key, args.get("seconds", 20), clock)
     with transaction(folder) as db:
         actor, role = authenticate(db, key)
         require(op in ROLES[role], "operation outside role")
@@ -156,11 +189,7 @@ def call(folder, key, op, args, clock=time.time):
         result = operate(db, now, actor, role, op, **args)
         changed = db.total_changes > 0
     if changed:
-        try:
-            audit(folder)
-        except (OSError, sqlite3.Error, Error):
-            # The transaction succeeded. Never lose a claim token over an export failure.
-            logging.warning("Review saved. Retry the Markdown export with audit.")
+        refresh_audit(folder)
     if result is None:  # Persist expiration and rejection even though this call fails.
         raise Error("expired, superseded or invalid claim")
     return result

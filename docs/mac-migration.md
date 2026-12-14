@@ -22,6 +22,12 @@ It refuses to overwrite a different executable. Pass a new absolute directory
 to `./install.sh` to stage a different version. Keep the prior version and a
 backup until you verify the upgrade.
 
+**Choose the state location first.** If one client cannot write to the
+default location, follow the [shared workspace instructions](clients.md).
+Insert `--home "$state"` before the project ID in every command below.
+The source and destination can use different state roots. Stop all users of
+the old queue before moving and leave it inactive after cutover.
+
 For a fresh project use `"$coord" sample init` and issue client credentials
 as in the [quick start](../README.md). For a restore, leave the destination
 project absent. Repeat the steps below for each stable project ID.

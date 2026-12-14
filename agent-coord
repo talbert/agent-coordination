@@ -2,6 +2,7 @@
 """Operator commands and a role-bound client."""
 import argparse
 import json
+import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -19,7 +20,10 @@ def notify(project, task, alert):
         subprocess.run(["/usr/bin/osascript", "-e",
                         f'display notification "{message}" with title "{title}"'],
                        timeout=3, check=True, capture_output=True)
-    except subprocess.SubprocessError as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
+        logging.warning("Could not send a macOS notification (%s). The notice remains pending. "
+                        "Use wait for active clients or watch --stdout for ID-only output.",
+                        type(exc).__name__)
         raise OSError("notification failed") from exc
 
 
@@ -36,11 +40,16 @@ def main():
     client = commands.add_parser("issue")
     client.add_argument("actor")
     client.add_argument("role", choices=store.ROLES)
-    for op in ("call", "mcp"):
+    for op in ("call", "mcp", "wait"):
         sub = commands.add_parser(op)
         sub.add_argument("credential", type=Path)
+        if op == "wait":
+            sub.add_argument("--seconds", type=int, default=60)
         if op == "call":
             sub.add_argument("operation", choices=tools.OPS)
+    profile = commands.add_parser("profile", help="Print a project-scoped MCP config fragment")
+    profile.add_argument("client", choices=("claude", "codex"))
+    profile.add_argument("actors", nargs="+", type=store.name)
     watch = commands.add_parser("watch")
     watch.add_argument("--once", action="store_true")
     watch.add_argument("--stdout", action="store_true", help="print IDs instead of macOS notifications")
@@ -58,12 +67,41 @@ def main():
         print("Restored with fresh credentials. Review before starting a watcher.")
     elif cmd == "issue":
         print(store.issue(folder, args.actor, args.role))
+    elif cmd == "profile":
+        servers = {}
+        with store.transaction(folder) as db:
+            for actor in args.actors:
+                path = folder / (actor + ".key")
+                actual, role = store.authenticate(db, path.read_text().strip())
+                store.require(actor == actual, "credential does not match actor")
+                label = f"coord-{folder.name}-{role}"
+                store.require(label not in servers, "one client per role")
+                servers[label] = dict(command=str(Path(sys.argv[0]).resolve()),
+                                      args=["--home", str(folder.parent), folder.name, "mcp", str(path)])
+        if args.client == "claude":
+            print(json.dumps({"mcpServers": servers}, indent=2))
+        else:
+            for label, server in servers.items():
+                print(f"[mcp_servers.{label}]")
+                for field, value in server.items():
+                    print(f"{field} = {json.dumps(value, ensure_ascii=False)}")
+                print()
     elif cmd == "doctor":
         with store.transaction(folder) as db:
-            print(json.dumps(dict(integrity=db.execute("PRAGMA integrity_check").fetchone()[0],
+            try:
+                db.execute("SAVEPOINT probe")
+                db.execute("UPDATE project SET exported=exported+1")
+                db.execute("ROLLBACK TO probe")
+                db.execute("RELEASE probe")
+                writable = True
+            except sqlite3.OperationalError:
+                writable = False
+            print(json.dumps(dict(writable=writable, integrity=db.execute("PRAGMA integrity_check").fetchone()[0],
                                   tasks=dict(db.execute("SELECT state,count(*) FROM tasks GROUP BY state")),
                                   outstanding=db.execute("SELECT count(*) FROM notices").fetchone()[0],
                                   exported=db.execute("SELECT exported FROM project").fetchone()[0])))
+            if not writable:
+                raise store.Error("queue is read-only here. Use a shared writable --home.")
     elif cmd == "audit":
         print(store.audit(folder))
     elif cmd == "watch":
@@ -83,6 +121,8 @@ def main():
         key = args.credential.read_text().strip()
         if cmd == "mcp":
             tools.serve(folder, key)
+        elif cmd == "wait":
+            print(json.dumps(store.wait_for_work(folder, key, args.seconds)))
         else:
             raw = sys.stdin.read() if not sys.stdin.isatty() else input("Arguments as JSON > ")
             print(json.dumps(store.call(folder, key, args.operation, json.loads(raw or "{}"))))

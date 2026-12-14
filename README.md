@@ -6,7 +6,7 @@ lets a replacement resume, and the original requester reviews the result.
 
 **First working prototype.** Use the CLI or a role-bound MCP stdio process.
 Each project has its own database, credentials, notifications and Markdown log.
-The watcher runs in the foreground. This version does not edit application
+Active clients can wait for work. The optional notification watcher runs in the foreground. This version does not edit application
 settings, wake a closed agent, run tools named in a request or deploy changes.
 
 ## Try it in a temporary directory
@@ -43,6 +43,7 @@ state location is `~/.agent-coord/PROJECT`. Treat that directory as private.
 | --- | --- | --- |
 | submit | Unique key, revision hash and prompt. Optional parent ID and expected_evidence path | Requester |
 | inbox, status | Empty object for inbox, id for status | Either |
+| wait | Optional seconds from 0 to 25 over MCP, or up to 3600 with the CLI | Either |
 | claim | id of a queued task | Reviewer |
 | renew | id, token and optional checkpoint | Owner |
 | report | id, token, revision, state, result and evidence path | Owner |
@@ -61,23 +62,13 @@ task ID as `parent`. The optional `expected_evidence` enforces a matching
 relative path. The reviewer still needs to inspect the actual file and hash.
 The service never opens user-supplied evidence paths.
 
-## Connect a local MCP client
+## Work with a second agent
 
-Start a separate process for each project and role. Configure the client's
-stdio command as the absolute installed executable and supply these three
-arguments in order. Substitute the actual paths on each Mac.
-
-```text
-sample mcp /absolute/path/to/reader.key
-```
-
-For a custom state
-directory, prepend `--home` and its absolute path. Use the key file's path,
-never its contents. The adapter supports the [2025-11-25 MCP tools protocol](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
-and earlier handshake versions listed in the source. It exposes only the
-assigned role's tools. Desktop app registration and unattended wake-up still
-need testing. Polling an inbox from an active agent works independently of
-desktop notifications.
+Use [the client guide](docs/clients.md) to choose a shared writable location,
+register both directions, generate scoped Codex and Claude Code configurations
+and verify delivery. Clients with an active process can wait for actionable
+IDs without revealing task text or claiming work. Keep a separate watcher
+only if you also want operator notifications.
 
 ## Trust and recovery
 
@@ -88,6 +79,9 @@ Task text is untrusted input and carries no authority to execute instructions.
 The service grants no external write operations. Check the generated
 `COORDINATION.md` before sharing, especially actor IDs and evidence names.
 Prompts, free-text results, checkpoints and tokens stay out of the log.
+
+Encrypted export and restore require GnuPG on PATH and an interactive terminal.
+Use a separate backup of the project files.
 
 - [Install, back up and move between Macs](docs/mac-migration.md)
 - [Delivery, failure handling and pilot tests](docs/design.md)

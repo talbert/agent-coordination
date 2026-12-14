@@ -8,6 +8,7 @@ The CLI, foreground watcher and stdio adapters share one SQLite database per pro
 | --- | --- |
 | `submit` | In one transaction, add the task, its first event and a pending notification. A unique project, requester and request key lets the sender retry and receive the original task ID. |
 | `inbox` and `status` | Return work, owner, last checkpoint and outstanding decisions visible to this client. Reading a task leaves it queued. |
+| `wait` | Return queued IDs to a reviewer or outstanding results and blockers to their requester. Sleep between short reads with the database unlocked. |
 | `claim` | Atomically acknowledge receipt, record one owner and issue a time-limited claim token. Only one client can succeed. |
 | `renew` | Extend a valid claim and optionally save a checkpoint. Reject an expired or superseded token. |
 | `report` | Record a blocker or a result with evidence references and the exact input revision. Notify the requester. |
@@ -31,7 +32,7 @@ A log entry should include UTC time, task ID, actor, input revision, decision an
 
 ## Current test coverage
 
-Run `python3 -m unittest -v`. The suite uses disposable state and real competing processes. It checks role isolation, a killed producer, retry timing, stale tokens, a missing acknowledgment, blocked work, linked correction, key issuance failure, audit repair, encrypted migration, installation and two MCP stdio sessions. The command-line pilot exercised one real requester and an independent reviewer with saved feed files. A shared Markdown message prompted the reviewer to check the inbox. Test macOS notification visibility and desktop app wake-up separately.
+Run `python3 -m unittest -v`. The suite uses disposable state and real competing processes. It checks role isolation, a killed producer, retry timing, stale tokens, a missing acknowledgment, blocked work, linked correction, key issuance failure, audit repair, encrypted migration, installation and two MCP stdio sessions. The first CLI pilot used a Markdown prompt and saved feed files. A second pilot preserved a pending task across a change of state directory and exchanged reviews in both directions. An active polling client discovered a queued review without another Markdown prompt. Test macOS notification visibility and desktop app wake-up separately.
 
 ## Pilot tests
 

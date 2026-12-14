@@ -302,3 +302,60 @@ os.kill(os.getpid(),signal.SIGKILL)
         row = self.call("bob", "report", id=tid, token=token,
                         **dict(REPORT, evidence="review/item.md"))
         self.assertEqual(row["state"], "reported")
+
+    def test_wait_is_scoped_and_non_claiming(self):
+        self.assertEqual(self.call("alice", "wait", seconds=0), [])
+        self.assertEqual(self.call("bob", "wait", seconds=0),
+                         [dict(id=self.task, state="queued")])
+        token = self.call("bob", "claim", id=self.task)["token"]
+        self.assertEqual(self.call("carol", "wait", seconds=0), [])
+        self.call("bob", "report", id=self.task, token=token, **REPORT)
+        self.assertEqual(self.call("bob", "wait", seconds=0), [])
+        self.assertEqual(self.call("dave", "wait", seconds=0), [])
+        self.assertEqual(self.call("alice", "wait", seconds=0),
+                         [dict(id=self.task, state="reported")])
+        for seconds in (-1, True, "9", 26, {}):
+            with self.assertRaises(store.Error):
+                self.call("alice", "wait", seconds=seconds)
+
+    def test_wait_releases_database_between_polls(self):
+        # Exercise a second process arriving while the requester is asleep.
+        self.now = int(time.time())
+        task = self.call("bob", "claim", id=self.task)
+        cmd = self.cli + ["wait", str(self.folder / "alice.key"), "--seconds", "6"]
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as child:
+            time.sleep(0.3)
+            self.assertIsNone(child.poll())
+            self.call("bob", "report", id=self.task, token=task["token"], **REPORT)
+            result, _ = child.communicate(timeout=4)
+        self.assertEqual(json.loads(result), [dict(id=self.task, state="reported")])
+
+    def test_profile_uses_bound_roles_without_secrets(self):
+        conf = subprocess.check_output(self.cli + ["profile", "claude", "bob", "alice"], text=True)
+        servers = json.loads(conf)["mcpServers"]
+        self.assertEqual(set(servers), {"coord-review-requester", "coord-review-reviewer"})
+        for secret in self.keys.values():
+            self.assertNotIn(secret, conf)
+        server = servers["coord-review-reviewer"]
+        self.assertEqual(server["command"], CLI)
+        self.assertEqual(server["args"], ["--home", str(self.folder.parent), "review",
+                                         "mcp", str(self.folder / "bob.key")])
+        config = subprocess.check_output(self.cli + ["profile", "codex", "bob"], text=True)
+        self.assertIn("[mcp_servers.coord-review-reviewer]", config)
+        if sys.version_info >= (3, 11):
+            import tomllib
+            self.assertEqual(tomllib.loads(config)["mcp_servers"]["coord-review-reviewer"], server)
+        fail = subprocess.run(self.cli+["profile", "claude", "bob", "carol"], capture_output=True)
+        self.assertNotEqual(fail.returncode, 0)
+        self.assertFalse(fail.stdout)
+
+    def test_wait_over_mcp(self):
+        cmd = self.cli + ["mcp", str(self.folder / "bob.key")]
+        data = [dict(method="initialize", params=dict(protocolVersion="2025-11-25")),
+                dict(method="tools/call", params=dict(name="wait", arguments={"seconds":0}))]
+        payload = "".join(json.dumps(dict(item, id=n, jsonrpc="2.0"))+"\n" for n,item in enumerate(data))
+        reply = subprocess.check_output(cmd, input=payload, text=True, timeout=5).splitlines()
+        result = json.loads(reply[-1])["result"]
+        self.assertFalse(result["isError"])
+        self.assertEqual(json.loads(result["content"][0]["text"]),
+                         [dict(id=self.task, state="queued")])
