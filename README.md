@@ -86,3 +86,10 @@ Use a separate backup of the project files.
 - [Install, back up and move between Macs](docs/mac-migration.md)
 - [Delivery, failure handling and pilot tests](docs/design.md)
 - [Instructions for a new agent](AGENTS.md)
+
+## Licenses
+
+Code, including scripts, tests and examples in the documentation, uses the
+[MIT License](LICENSES/MIT.txt). All other project material uses
+[CC BY-SA 4.0](LICENSES/CC-BY-SA-4.0.txt). See [LICENSE.md](LICENSE.md) for
+scope and attribution.
